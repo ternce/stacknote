@@ -581,11 +581,18 @@ function ProjectContextEditor({
 }
 
 // ── SSH Connections View ──────────────────────────────────────────────────────
+// ── SSH Connections View ──────────────────────────────────────────────────────
 export function SshConnectionsView({ onEdit, onNew }: { onEdit: (i: Item) => void; onNew: () => void }) {
   const { workspace, updateItem, toast } = useApp()
   const [busyId, setBusyId] = useState<string | null>(null)
-  const [setup, setSetup] = useState<{ title: string; publicKey: string; command: string } | null>(null)
-  const credentials = workspace.items.filter(i => i.type === 'credential' && !i.archived && Boolean((i.content as import('../types').CredentialContent).sshEnabled))
+  const credentials = workspace.items
+    .filter(i => i.type === 'credential' && !i.archived && Boolean((i.content as import('../types').CredentialContent).sshEnabled))
+    .sort((a, b) => {
+      const ac = a.content as import('../types').CredentialContent
+      const bc = b.content as import('../types').CredentialContent
+      if (Boolean(ac.sshFavorite) !== Boolean(bc.sshFavorite)) return ac.sshFavorite ? -1 : 1
+      return (bc.sshLastConnectedAt ?? '').localeCompare(ac.sshLastConnectedAt ?? '')
+    })
 
   const projectName = (item: Item) => item.projectId ? (workspace.projects.find(p => p.id === item.projectId)?.name ?? 'Unknown project') : 'Global'
 
@@ -594,55 +601,90 @@ export function SshConnectionsView({ onEdit, onNew }: { onEdit: (i: Item) => voi
     try {
       setBusyId(item.id)
       const { openSshTerminalNative } = await import('../storage')
-      await openSshTerminalNative({ host: c.host, username: c.username, port: c.sshPort || '22', keyPath: c.sshKeyPath })
+      const keyPath = c.sshAuthMode === 'key' ? c.sshKeyPath : undefined
+      await openSshTerminalNative({ host: c.host, username: c.username, port: c.sshPort || '22', keyPath })
+      updateItem(item.id, { content: { ...c, sshLastConnectedAt: new Date().toISOString() } })
       toast(`Opening SSH · ${c.username}@${c.host}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), 'error')
     } finally { setBusyId(null) }
   }
 
-  const setupKey = async (item: Item) => {
+  const enableOneClick = async (item: Item) => {
     const c = item.content as import('../types').CredentialContent
+    if (!c.password) {
+      toast('Save the SSH password in this Credential first', 'error')
+      return
+    }
     try {
       setBusyId(item.id)
-      const { generateSshKeyNative } = await import('../storage')
-      const result = await generateSshKeyNative(item.id)
-      updateItem(item.id, { content: { ...c, sshKeyPath: result.privateKeyPath } })
-      const escaped = result.publicKey.replace(/'/g, `'\\''`)
-      const command = `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${escaped}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`
-      setSetup({ title: item.title, publicKey: result.publicKey, command })
-      toast('SSH key ready')
+      const { setupSshOneClickNative } = await import('../storage')
+      const result = await setupSshOneClickNative({
+        profileId: item.id,
+        host: c.host,
+        username: c.username,
+        port: c.sshPort || '22',
+        password: c.password,
+      })
+      updateItem(item.id, { content: { ...c, sshKeyPath: result.privateKeyPath, sshAuthMode: 'key' } })
+      toast('One-click SSH enabled')
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), 'error')
     } finally { setBusyId(null) }
   }
 
-  const copy = async (value: string, label: string) => {
-    await navigator.clipboard.writeText(value)
-    toast(`${label} copied`)
+  const verifyKey = async (item: Item) => {
+    const c = item.content as import('../types').CredentialContent
+    if (!c.sshKeyPath) return
+    try {
+      setBusyId(item.id)
+      const { testSshKeyNative } = await import('../storage')
+      const ok = await testSshKeyNative({ host: c.host, username: c.username, port: c.sshPort || '22', keyPath: c.sshKeyPath })
+      toast(ok ? 'SSH key login verified' : 'SSH key login failed', ok ? 'success' : 'error')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'error')
+    } finally { setBusyId(null) }
   }
+
+  const toggleFavorite = (item: Item) => {
+    const c = item.content as import('../types').CredentialContent
+    updateItem(item.id, { content: { ...c, sshFavorite: !c.sshFavorite } })
+  }
+
+  const favorites = credentials.filter(i => Boolean((i.content as import('../types').CredentialContent).sshFavorite))
+  const recent = credentials.filter(i => Boolean((i.content as import('../types').CredentialContent).sshLastConnectedAt)).slice(0, 5)
 
   return (
     <div className="flex-1 overflow-y-auto px-6 py-5">
-      <div className="flex items-end justify-between mb-6">
+      <div className="flex items-end justify-between mb-5">
         <div>
           <div className="text-[9px] font-mono tracking-[0.18em] text-[#566276] uppercase mb-1">Remote access</div>
           <h2 className="text-[18px] font-semibold text-[#dce3ee]">SSH Connections</h2>
-          <p className="text-[11px] text-[#566276] mt-1">One-click terminal access to servers saved in Credentials.</p>
+          <p className="text-[11px] text-[#566276] mt-1">Save a password once, enable one-click access, then Connect opens an authenticated terminal.</p>
         </div>
-        <div className="flex items-center gap-2"><div className="text-[10px] font-mono text-[#566276] border border-[rgba(255,255,255,.07)] rounded-lg px-2.5 py-1.5">{credentials.length} HOST{credentials.length === 1 ? '' : 'S'}</div><button onClick={onNew} className="px-3 py-1.5 rounded-lg text-[11px] font-medium text-[#dce3ee] border border-[rgba(214,173,58,.24)] bg-[rgba(214,173,58,.07)] hover:bg-[rgba(214,173,58,.12)] transition-colors">+ Add SSH</button></div>
+        <div className="flex items-center gap-2">
+          <div className="text-[10px] font-mono text-[#566276] border border-[rgba(255,255,255,.07)] rounded-lg px-2.5 py-1.5">{credentials.length} HOST{credentials.length === 1 ? '' : 'S'}</div>
+          <button onClick={onNew} className="px-3 py-1.5 rounded-lg text-[11px] font-medium text-[#dce3ee] border border-[rgba(214,173,58,.24)] bg-[rgba(214,173,58,.07)] hover:bg-[rgba(214,173,58,.12)] transition-colors">+ Add SSH</button>
+        </div>
       </div>
+
+      {(favorites.length > 0 || recent.length > 0) && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 mb-4">
+          {favorites.length > 0 && <div className="rounded-xl border border-[rgba(255,255,255,.06)] bg-[#090d15] px-4 py-3"><div className="text-[9px] font-mono tracking-[.14em] text-[#566276] uppercase mb-2">Favorites</div><div className="flex flex-wrap gap-2">{favorites.map(i => <button key={i.id} onClick={() => void connect(i)} className="px-2.5 py-1.5 rounded-lg text-[10px] text-[#b8c4d4] bg-[rgba(255,255,255,.035)] hover:bg-[rgba(79,128,189,.1)] border border-[rgba(255,255,255,.05)]">★ {i.title}</button>)}</div></div>}
+          {recent.length > 0 && <div className="rounded-xl border border-[rgba(255,255,255,.06)] bg-[#090d15] px-4 py-3"><div className="text-[9px] font-mono tracking-[.14em] text-[#566276] uppercase mb-2">Recent</div><div className="flex flex-wrap gap-2">{recent.map(i => { const c=i.content as import('../types').CredentialContent; return <button key={i.id} onClick={() => void connect(i)} className="px-2.5 py-1.5 rounded-lg text-[10px] text-[#8f9aab] bg-[rgba(255,255,255,.025)] hover:bg-[rgba(79,128,189,.08)] border border-[rgba(255,255,255,.05)]">{i.title} · {relativeTime(c.sshLastConnectedAt!)}</button> })}</div></div>}
+        </div>
+      )}
 
       {credentials.length === 0 ? (
         <div className="rounded-2xl border border-[rgba(255,255,255,.07)] bg-[#0b0f18] p-8 text-center">
           <div className="text-[#dce3ee] text-[14px] font-medium">No SSH connections yet</div>
-          <div className="text-[#566276] text-[11px] mt-2 max-w-md mx-auto">Open a Credential and enable “Use this credential for SSH Connections”. Add a private-key path for true one-click login.</div>
+          <div className="text-[#566276] text-[11px] mt-2 max-w-md mx-auto">Open a Credential and enable “Use this credential for SSH Connections”. Password authentication works immediately; One-click setup converts it to key authentication.</div>
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           {credentials.map(item => {
             const c = item.content as import('../types').CredentialContent
-            const keyReady = Boolean(c.sshKeyPath)
+            const keyReady = c.sshAuthMode === 'key' && Boolean(c.sshKeyPath)
             return (
               <div key={item.id} className="group rounded-xl border border-[rgba(255,255,255,.07)] bg-[#0b0f18] hover:border-[rgba(79,128,189,.24)] transition-all duration-200 overflow-hidden">
                 <div className="p-4 flex items-start gap-3">
@@ -651,36 +693,24 @@ export function SshConnectionsView({ onEdit, onNew }: { onEdit: (i: Item) => voi
                     <div className="flex items-center gap-2">
                       <div className="text-[13px] font-medium text-[#dce3ee] truncate">{item.title}</div>
                       {item.environment && <span className="text-[9px] font-mono px-1.5 py-0.5 rounded border border-[rgba(255,255,255,.08)] text-[#718096]">{item.environment}</span>}
+                      <button onClick={() => toggleFavorite(item)} className={`ml-auto text-[14px] ${c.sshFavorite ? 'text-[#d6ad3a]' : 'text-[#374153] hover:text-[#718096]'}`} title="Favorite">★</button>
                     </div>
                     <div className="font-mono text-[12px] text-[#8fb7e8] mt-1.5 truncate">{c.username}@{c.host}:{c.sshPort || '22'}</div>
                     <div className="flex items-center gap-2 mt-2 text-[9px] font-mono tracking-[.08em] uppercase">
-                      <span className="text-[#566276]">{projectName(item)}</span>
-                      <span className="text-[#2d3746]">/</span>
-                      <span className={keyReady ? 'text-emerald-400' : 'text-amber-400'}>{keyReady ? 'KEY READY' : 'PASSWORD'}</span>
+                      <span className="text-[#566276]">{projectName(item)}</span><span className="text-[#2d3746]">/</span>
+                      <span className={keyReady ? 'text-emerald-400' : 'text-amber-400'}>{keyReady ? 'ONE-CLICK READY' : 'PASSWORD LOGIN'}</span>
+                      {c.sshLastConnectedAt && <><span className="text-[#2d3746]">/</span><span className="text-[#566276]">{relativeTime(c.sshLastConnectedAt)}</span></>}
                     </div>
                   </div>
                 </div>
                 <div className="border-t border-[rgba(255,255,255,.05)] px-3 py-2.5 flex items-center gap-2">
-                  <button disabled={busyId === item.id} onClick={() => void connect(item)} className="px-3 py-1.5 rounded-lg text-[11px] font-medium text-[#dce3ee] border border-[rgba(79,128,189,.28)] bg-[rgba(79,128,189,.08)] hover:bg-[rgba(79,128,189,.14)] disabled:opacity-50 transition-colors">{busyId === item.id ? 'Opening…' : 'Connect'}</button>
-                  <button disabled={busyId === item.id} onClick={() => void setupKey(item)} className="px-3 py-1.5 rounded-lg text-[11px] text-[#8f9aab] hover:text-[#dce3ee] hover:bg-[rgba(255,255,255,.05)] transition-colors">{keyReady ? 'Key setup' : 'Generate key'}</button>
+                  <button disabled={busyId === item.id} onClick={() => void connect(item)} className="px-3 py-1.5 rounded-lg text-[11px] font-medium text-[#dce3ee] border border-[rgba(79,128,189,.28)] bg-[rgba(79,128,189,.08)] hover:bg-[rgba(79,128,189,.14)] disabled:opacity-50 transition-colors">{busyId === item.id ? 'Working…' : 'Connect'}</button>
+                  {!keyReady ? <button disabled={busyId === item.id} onClick={() => void enableOneClick(item)} className="px-3 py-1.5 rounded-lg text-[11px] font-medium text-emerald-300 border border-emerald-400/20 bg-emerald-400/5 hover:bg-emerald-400/10 disabled:opacity-50 transition-colors">Enable one-click SSH</button> : <button disabled={busyId === item.id} onClick={() => void verifyKey(item)} className="px-3 py-1.5 rounded-lg text-[11px] text-[#8f9aab] hover:text-[#dce3ee] hover:bg-[rgba(255,255,255,.05)]">Verify key</button>}
                   <button onClick={() => onEdit(item)} className="ml-auto px-2.5 py-1.5 rounded-lg text-[11px] text-[#566276] hover:text-[#8f9aab] hover:bg-[rgba(255,255,255,.05)] transition-colors">Edit</button>
                 </div>
               </div>
             )
           })}
-        </div>
-      )}
-
-      {setup && (
-        <div className="fixed inset-0 z-[100] bg-black/70 flex items-center justify-center p-4" onMouseDown={e => { if (e.target === e.currentTarget) setSetup(null) }}>
-          <div className="w-full max-w-2xl rounded-2xl bg-[#0b0f18] border border-[rgba(255,255,255,.1)] shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-[rgba(255,255,255,.06)] flex items-center justify-between"><div><div className="text-[9px] font-mono tracking-[.16em] text-[#566276] uppercase">SSH key setup</div><div className="text-[14px] font-medium text-[#dce3ee] mt-1">{setup.title}</div></div><button onClick={() => setSetup(null)} className="text-[#566276] hover:text-[#dce3ee]">×</button></div>
-            <div className="p-5 space-y-4">
-              <div className="text-[11px] leading-relaxed text-[#8f9aab]">Do this once: connect to the server with your password, run the install command below, then future <b>Connect</b> clicks will use the generated key without asking for a password.</div>
-              <div><div className="text-[9px] font-mono uppercase tracking-[.12em] text-[#566276] mb-1.5">Public key</div><div className="rounded-lg bg-[#060911] border border-[rgba(255,255,255,.06)] p-3 font-mono text-[10px] text-[#8fb7e8] break-all">{setup.publicKey}</div><button onClick={() => void copy(setup.publicKey, 'Public key')} className="mt-2 text-[10px] text-[#7797bd] hover:text-[#9fc5ef]">Copy public key</button></div>
-              <div><div className="text-[9px] font-mono uppercase tracking-[.12em] text-[#566276] mb-1.5">Run once on server</div><div className="rounded-lg bg-[#060911] border border-[rgba(255,255,255,.06)] p-3 font-mono text-[10px] text-[#b8c4d4] break-all">{setup.command}</div><button onClick={() => void copy(setup.command, 'Install command')} className="mt-2 text-[10px] text-[#7797bd] hover:text-[#9fc5ef]">Copy install command</button></div>
-            </div>
-          </div>
         </div>
       )}
     </div>

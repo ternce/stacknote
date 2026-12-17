@@ -1,4 +1,4 @@
-﻿name: Build Stacknote for Windows
+name: Build Stacknote for Windows
 
 on:
   workflow_dispatch:
@@ -6,8 +6,12 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build-windows:
+    name: Windows x64 portable EXE
     runs-on: windows-latest
 
     steps:
@@ -17,21 +21,32 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: npm
+          node-version: '22'
 
-      - name: Setup Rust
+      - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
 
       - name: Install frontend dependencies
-        run: npm ci
+        run: npm install
 
-      - name: Build Stacknote
+      - name: Build Stacknote portable EXE
         run: npx tauri build --no-bundle
 
-      - name: Upload Windows executable
+      - name: Verify executable
+        shell: pwsh
+        run: |
+          $exe = "src-tauri/target/release/stacknote.exe"
+          if (!(Test-Path $exe)) {
+            throw "Stacknote executable was not created: $exe"
+          }
+          Get-Item $exe | Format-List FullName, Length, LastWriteTime
+
+      - name: Upload Stacknote EXE
         uses: actions/upload-artifact@v4
         with:
           name: Stacknote-Windows-x64
           path: src-tauri/target/release/stacknote.exe
           if-no-files-found: error
+          retention-days: 30

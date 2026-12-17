@@ -128,6 +128,7 @@ function useItemForm(item?: Item, defaultType?: ItemType, projectId: string | nu
   const [credSshEnabled, setCredSshEnabled] = useState(item?.type === 'credential' ? ((item.content as { sshEnabled?: boolean }).sshEnabled ?? false) : false)
   const [credSshPort, setCredSshPort] = useState(item?.type === 'credential' ? ((item.content as { sshPort?: string }).sshPort ?? '22') : '22')
   const [credSshKeyPath, setCredSshKeyPath] = useState(item?.type === 'credential' ? ((item.content as { sshKeyPath?: string }).sshKeyPath ?? '') : '')
+  const [credSshAuthMode, setCredSshAuthMode] = useState<'password' | 'key'>(item?.type === 'credential' ? ((item.content as { sshAuthMode?: 'password' | 'key' }).sshAuthMode ?? (((item.content as { sshKeyPath?: string }).sshKeyPath) ? 'key' : 'password')) : 'password')
   const [promptText, setPromptText] = useState(item?.type === 'prompt' ? (item.content as { text: string }).text : '')
   const [aiTool, setAiTool] = useState<AITool | ''>((item?.type === 'prompt' ? (item.content as { aiTool?: AITool }).aiTool : undefined) ?? '')
   const [probStatus, setProbStatus] = useState<ProblemStatus>((item?.type === 'problem' ? (item.content as { status: ProblemStatus }).status : undefined) ?? 'open')
@@ -145,7 +146,7 @@ function useItemForm(item?: Item, defaultType?: ItemType, projectId: string | nu
     switch (type) {
       case 'note': return { text: noteText, elements: canvasElements }
       case 'command': return { command: cmdCommand, description: cmdDesc }
-      case 'credential': return { host: credHost, port: credPort, username: credUser, password: credPass, database: credDb, notes: credNotes, sshEnabled: credSshEnabled, sshPort: credSshPort, sshKeyPath: credSshKeyPath }
+      case 'credential': return { host: credHost, port: credPort, username: credUser, password: credPass, database: credDb, notes: credNotes, sshEnabled: credSshEnabled, sshPort: credSshPort, sshKeyPath: credSshKeyPath, sshAuthMode: credSshAuthMode, sshFavorite: item?.type === 'credential' ? ((item.content as { sshFavorite?: boolean }).sshFavorite ?? false) : false, sshLastConnectedAt: item?.type === 'credential' ? (item.content as { sshLastConnectedAt?: string }).sshLastConnectedAt : undefined }
       case 'prompt': return { text: promptText, aiTool: aiTool || undefined }
       case 'problem': return { status: probStatus, problem: probProblem, tried: probTried, solution: probSolution, relatedCommand: probCmd }
       case 'task': return { description: taskDesc, items: taskItems.filter(i => i.label.trim()) }
@@ -158,7 +159,7 @@ function useItemForm(item?: Item, defaultType?: ItemType, projectId: string | nu
     type, setType, title, setTitle, env, setEnv, tags, setTags, pinned, setPinned,
     noteText, setNoteText,
     cmdCommand, setCmdCommand, cmdDesc, setCmdDesc,
-    credHost, setCredHost, credPort, setCredPort, credUser, setCredUser, credPass, setCredPass, credDb, setCredDb, credNotes, setCredNotes, credSshEnabled, setCredSshEnabled, credSshPort, setCredSshPort, credSshKeyPath, setCredSshKeyPath,
+    credHost, setCredHost, credPort, setCredPort, credUser, setCredUser, credPass, setCredPass, credDb, setCredDb, credNotes, setCredNotes, credSshEnabled, setCredSshEnabled, credSshPort, setCredSshPort, credSshKeyPath, setCredSshKeyPath, credSshAuthMode, setCredSshAuthMode,
     promptText, setPromptText, aiTool, setAiTool,
     probStatus, setProbStatus, probProblem, setProbProblem, probTried, setProbTried, probSolution, setProbSolution, probCmd, setProbCmd,
     taskDesc, setTaskDesc, taskItems, setTaskItems,
@@ -333,10 +334,19 @@ export function ItemModal({ projectId, initialItem, initialType, onClose }: Item
               Use this credential for SSH Connections
             </label>
             {form.credSshEnabled && (
-              <div className="grid grid-cols-2 gap-3 mt-3">
-                <Field label="SSH port"><input value={form.credSshPort} onChange={e => form.setCredSshPort(e.target.value)} placeholder="22" className={inputCls} /></Field>
-                <Field label="Private key path (recommended)"><input value={form.credSshKeyPath} onChange={e => form.setCredSshKeyPath(e.target.value)} placeholder="C:\\Users\\you\\.ssh\\id_ed25519" className={inputCls} /></Field>
-                <div className="col-span-2 text-[10px] leading-relaxed text-[#566276]">With an SSH key installed on the server, Connect becomes true one-click login. Without a key, Stacknote opens SSH immediately and OpenSSH asks for the password.</div>
+              <div className="mt-3 space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="SSH port"><input value={form.credSshPort} onChange={e => form.setCredSshPort(e.target.value)} placeholder="22" className={inputCls} /></Field>
+                  <div>
+                    <div className="text-[10px] text-[#566276] uppercase tracking-wider mb-1.5">Authentication</div>
+                    <div className="flex rounded-lg border border-[rgba(255,255,255,.08)] overflow-hidden">
+                      <button type="button" onClick={() => form.setCredSshAuthMode('password')} className={`flex-1 px-3 py-2 text-[11px] transition-colors ${form.credSshAuthMode === 'password' ? 'bg-[rgba(79,128,189,.14)] text-[#dce3ee]' : 'text-[#566276] hover:text-[#8f9aab]'}`}>Password</button>
+                      <button type="button" onClick={() => form.setCredSshAuthMode('key')} className={`flex-1 px-3 py-2 text-[11px] transition-colors ${form.credSshAuthMode === 'key' ? 'bg-[rgba(79,128,189,.14)] text-[#dce3ee]' : 'text-[#566276] hover:text-[#8f9aab]'}`}>SSH Key</button>
+                    </div>
+                  </div>
+                </div>
+                {form.credSshAuthMode === 'key' && <Field label="Private key path"><input value={form.credSshKeyPath} onChange={e => form.setCredSshKeyPath(e.target.value)} placeholder="Generated automatically by One-click setup" className={inputCls} /></Field>}
+                <div className="text-[10px] leading-relaxed text-[#566276]">Password mode opens SSH and asks for the password. From SSH Connections you can press <b className="text-[#8f9aab]">Enable one-click SSH</b>: Stacknote uses the saved password once to install its generated public key, then future connections use the key automatically.</div>
               </div>
             )}
           </div>

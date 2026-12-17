@@ -199,3 +199,19 @@ export async function generateSshKeyNative(profileId: string): Promise<{ private
   if (!isTauriRuntime()) throw new Error('SSH key generation is available in the desktop app only')
   return invokeNative('generate_ssh_key', { profileId })
 }
+
+export async function setupSshOneClickNative(args: { profileId: string; host: string; username: string; port?: string; password: string }): Promise<{ privateKeyPath: string; publicKey: string }> {
+  if (!isTauriRuntime()) throw new Error('One-click SSH setup is available in the desktop app only')
+  return invokeNative('setup_ssh_one_click', {
+    profileId: args.profileId,
+    host: args.host,
+    username: args.username,
+    port: args.port || '22',
+    password: args.password,
+  })
+}
+
+export async function testSshKeyNative(args: { host: string; username: string; port?: string; keyPath: string }): Promise<boolean> {
+  if (!isTauriRuntime()) throw new Error('SSH key test is available in the desktop app only')
+  return invokeNative('test_ssh_key', { host: args.host, username: args.username, port: args.port || '22', keyPath: args.keyPath })
+}

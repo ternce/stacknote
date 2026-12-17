@@ -23,6 +23,9 @@ export interface CredentialContent {
   sshEnabled?: boolean
   sshPort?: string
   sshKeyPath?: string
+  sshAuthMode?: 'password' | 'key'
+  sshFavorite?: boolean
+  sshLastConnectedAt?: string
 }
 
 export interface PromptContent { text: string; aiTool?: AITool }

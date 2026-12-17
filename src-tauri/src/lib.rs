@@ -117,8 +117,7 @@ fn open_ssh_terminal(host: String, username: String, port: String, key_path: Opt
     }
 }
 
-#[tauri::command]
-fn generate_ssh_key(app: tauri::AppHandle, profile_id: String) -> Result<GeneratedSshKey, String> {
+fn ensure_ssh_key(app: &tauri::AppHandle, profile_id: &str) -> Result<GeneratedSshKey, String> {
     let safe_id: String = profile_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
     if safe_id.is_empty() { return Err("invalid profile id".into()); }
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("ssh_keys");
@@ -137,6 +136,77 @@ fn generate_ssh_key(app: tauri::AppHandle, profile_id: String) -> Result<Generat
     Ok(GeneratedSshKey { private_key_path: private_path.to_string_lossy().to_string(), public_key: public_key.trim().to_string() })
 }
 
+#[tauri::command]
+fn generate_ssh_key(app: tauri::AppHandle, profile_id: String) -> Result<GeneratedSshKey, String> {
+    ensure_ssh_key(&app, &profile_id)
+}
+
+#[tauri::command]
+fn test_ssh_key(host: String, username: String, port: String, key_path: String) -> Result<bool, String> {
+    if !validate_ssh_host(&host) { return Err("invalid SSH host".into()); }
+    if !validate_ssh_user(&username) { return Err("invalid SSH username".into()); }
+    let port_num: u16 = port.parse().map_err(|_| "invalid SSH port".to_string())?;
+    if !Path::new(&key_path).exists() { return Ok(false); }
+    let status = std::process::Command::new("ssh.exe")
+        .arg("-o").arg("BatchMode=yes")
+        .arg("-o").arg("ConnectTimeout=8")
+        .arg("-o").arg("StrictHostKeyChecking=accept-new")
+        .arg("-p").arg(port_num.to_string())
+        .arg("-i").arg(&key_path)
+        .arg(format!("{}@{}", username, host))
+        .arg("exit")
+        .status().map_err(|e| format!("could not run ssh: {e}"))?;
+    Ok(status.success())
+}
+
+#[tauri::command]
+fn setup_ssh_one_click(app: tauri::AppHandle, profile_id: String, host: String, username: String, port: String, password: String) -> Result<GeneratedSshKey, String> {
+    if !validate_ssh_host(&host) { return Err("invalid SSH host".into()); }
+    if !validate_ssh_user(&username) { return Err("invalid SSH username".into()); }
+    let port_num: u16 = port.parse().map_err(|_| "invalid SSH port".to_string())?;
+    if port_num == 0 { return Err("invalid SSH port".into()); }
+    if password.is_empty() { return Err("saved SSH password is empty".into()); }
+
+    let key = ensure_ssh_key(&app, &profile_id)?;
+    let public_key = key.public_key.clone();
+    if public_key.contains('\n') || public_key.contains('\r') || public_key.contains('\'') { return Err("generated public key has unexpected characters".into()); }
+
+    // Windows OpenSSH has no password command-line flag. Use SSH_ASKPASS with the password
+    // only in the child-process environment; it is never written to disk or command arguments.
+    let helper_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("ssh_askpass");
+    std::fs::create_dir_all(&helper_dir).map_err(|e| e.to_string())?;
+    let helper = helper_dir.join("stacknote_askpass.cmd");
+    let helper_body = "@echo off\r\npowershell.exe -NoProfile -NonInteractive -Command \"[Console]::Out.Write($env:STACKNOTE_SSH_PASSWORD)\"\r\n";
+    std::fs::write(&helper, helper_body).map_err(|e| e.to_string())?;
+
+    let remote = format!("umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; grep -qxF '{}' ~/.ssh/authorized_keys || printf '%s\\n' '{}' >> ~/.ssh/authorized_keys; chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys", public_key, public_key);
+    let output = std::process::Command::new("ssh.exe")
+        .arg("-o").arg("StrictHostKeyChecking=accept-new")
+        .arg("-o").arg("PubkeyAuthentication=no")
+        .arg("-o").arg("PreferredAuthentications=password,keyboard-interactive")
+        .arg("-o").arg("NumberOfPasswordPrompts=1")
+        .arg("-p").arg(port_num.to_string())
+        .arg(format!("{}@{}", username, host))
+        .arg(remote)
+        .env("SSH_ASKPASS", &helper)
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .env("DISPLAY", "stacknote:0")
+        .env("STACKNOTE_SSH_PASSWORD", &password)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output().map_err(|e| format!("could not run ssh setup: {e}"))?;
+    let _ = std::fs::remove_file(&helper);
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if err.is_empty() { "SSH password authentication failed".into() } else { format!("SSH setup failed: {err}") });
+    }
+    if !test_ssh_key(host, username, port_num.to_string(), key.private_key_path.clone())? {
+        return Err("public key was installed, but key login verification failed".into());
+    }
+    Ok(key)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -146,7 +216,7 @@ pub fn run() {
                 .map_err(|e| -> Box<dyn std::error::Error> { Box::new(e) })?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_workspace, save_workspace, backend_info, save_attachment, read_attachment, delete_attachment, open_ssh_terminal, generate_ssh_key])
+        .invoke_handler(tauri::generate_handler![load_workspace, save_workspace, backend_info, save_attachment, read_attachment, delete_attachment, open_ssh_terminal, generate_ssh_key, setup_ssh_one_click, test_ssh_key])
         .run(tauri::generate_context!())
         .expect("error while running Stacknote");
 }

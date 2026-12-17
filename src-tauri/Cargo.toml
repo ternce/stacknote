@@ -1,6 +1,6 @@
 [package]
 name = "stacknote"
-version = "0.7.0"
+version = "0.7.1"
 description = "Local-first developer notes and credential workspace"
 authors = ["Stacknote"]
 edition = "2021"

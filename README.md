@@ -50,3 +50,10 @@ Stacknote now has a dedicated **SSH Connections** screen.
 Stacknote intentionally does not pass saved passwords on the process command line. For true one-click login, use SSH public-key authentication. **Generate key** creates a dedicated Ed25519 key under Stacknote app-data and shows the public key plus a one-time install command. Connect with the password once, run that install command on the server, then future **Connect** actions use the private key and require no password.
 
 Windows OpenSSH (`ssh.exe` and `ssh-keygen.exe`) is required. Stacknote prefers Windows Terminal (`wt.exe`) and falls back to `cmd.exe` for SSH terminal launch.
+
+
+## SSH Connections v0.7.1
+- Password credentials can be upgraded with **Enable one-click SSH**.
+- Stacknote generates an Ed25519 key, installs the public key using the saved password once, verifies key login, then stores the private key path in the credential.
+- Favorites and recent SSH connections are shown on the SSH screen.
+- The saved password is not passed on the ssh.exe command line.
